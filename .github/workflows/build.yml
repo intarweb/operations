@@ -338,10 +338,27 @@ jobs:
             # `HEAD..pr/<b>` dragged the whole release line onto a main-based
             # tree: every such PR conflicted and rolled back, red for a reason
             # that had nothing to do with the PR.
-            OPEN_PRS="$(gh pr list -R "${{ steps.cls.outputs.upstream }}" --state open --limit 1000 \
-              --json headRefName,headRepositoryOwner,baseRefName,number \
-              --jq '.[]|select(.headRepositoryOwner.login=="intarweb")|"\(.headRefName) \(.baseRefName) \(.number)"')" \
-              || { echo "::error::could not list open PRs on ${{ steps.cls.outputs.upstream }}"; exit 1; }
+            # Search, not list: `gh pr list` must page the WHOLE open set to filter it, and it
+            # fails outright once upstream's open PRs outgrow the token's budget (vllm-project/vllm,
+            # 12k open, 2026-12-13: "could not list open PRs" every run, so the fork never built).
+            # The search API filters server-side and its page size is independent of how many PRs
+            # upstream has. Search has no head-owner qualifier on this GitHub, so it searches every
+            # identity the pool opens PRs under (`PULLER_LOGINS`, space-separated, default
+            # "intarweb terafin"), and the jq below still requires the head REPO to be ours — the
+            # author of a PR is whoever opened it, while the fold keys on where the branch lives.
+            PULLERS=" ${PULLER_LOGINS:-intarweb terafin} "
+            OPEN_PRS=""
+            for _login in $PULLERS; do
+              _rows="$(gh api --paginate \
+                "search/issues?q=repo:${{ steps.cls.outputs.upstream }}+is:pr+is:open+author:${_login}&per_page=100" \
+                --jq '.items[]|"\(.number)"' 2>/dev/null)" \
+                || { echo "::error::could not search open PRs on ${{ steps.cls.outputs.upstream }} for ${_login}"; exit 1; }
+              for _n in $_rows; do
+                OPEN_PRS+="$(gh pr view "$_n" -R "${{ steps.cls.outputs.upstream }}" \
+                  --json headRefName,headRepositoryOwner,baseRefName,number \
+                  --jq 'select(.headRepositoryOwner.login=="'"$_login"'")|"\(.headRefName) \(.baseRefName) \(.number)"')"$'\n'
+              done
+            done
             declare -A PR_BASE=()
             declare -A PR_NUM=()
             BRANCHES=()
