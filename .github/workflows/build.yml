@@ -347,6 +347,13 @@ jobs:
             # "intarweb terafin"), and the jq below still requires the head REPO to be ours — the
             # author of a PR is whoever opened it, while the fold keys on where the branch lives.
             PULLERS=" ${PULLER_LOGINS:-intarweb terafin} "
+            # The author and the head owner are different accounts: a PR opened by
+            # the human account (terafin) from an org fork (intarweb/…) is found
+            # by the author search and then rejected by a head-owner check that
+            # tests only that one login (vllm#74079: author terafin, head
+            # intarweb, never folded). Accept a head owned by ANY pool login, and
+            # keep the head owner in the output so the loop can check it in one go.
+            HEAD_OWNS_JQ="$(for _l in $PULLERS; do printf '%s%s' "${sep:-}" "\"$_l\""; sep=,; done)"
             OPEN_PRS=""
             for _login in $PULLERS; do
               _rows="$(gh api --paginate \
@@ -356,7 +363,7 @@ jobs:
               for _n in $_rows; do
                 OPEN_PRS+="$(gh pr view "$_n" -R "${{ steps.cls.outputs.upstream }}" \
                   --json headRefName,headRepositoryOwner,baseRefName,number \
-                  --jq 'select(.headRepositoryOwner.login=="'"$_login"'")|"\(.headRefName) \(.baseRefName) \(.number)"')"$'\n'
+                  --jq 'select(.headRepositoryOwner.login as $o | ['"$HEAD_OWNS_JQ"'] | index($o)) | "\(.headRefName) \(.baseRefName) \(.number)"')"$'\n'
               done
             done
             declare -A PR_BASE=()
