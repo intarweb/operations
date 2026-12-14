@@ -768,6 +768,28 @@ jobs:
         env:
           FP: ${{ steps.fp.outputs.fp }}
 
+      - name: 🧹 Reclaim runner disk before building
+        if: steps.cls.outputs.skip == 'false' && steps.noop.outputs.skip == 'false' && steps.df.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          # A GitHub-hosted runner carries ~14 GB free. A source build that needs
+          # more (vLLM from source: buildkit cache + a multi-GB build tree) fills
+          # it, and the failure arrives as ".NET: No space left on device" from
+          # the runner's own diagnostic log, or as "The hosted runner lost
+          # communication" — neither names the disk, so it reads like an OOM or a
+          # flaky runner. Free the language toolchains and images a container
+          # build never uses, before Buildx and the build allocate anything.
+          #
+          # Best-effort by design: a runner image that ships a different set of
+          # preinstalls must not fail every fork's build, so each removal is
+          # tolerated and the step reports what it freed.
+          df -h / | sed 's/^/  before: /'
+          sudo rm -rf \
+            /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
+          docker image prune -af --filter "until=0h" >/dev/null 2>&1 || true
+          df -h / | sed 's/^/  after:  /'
+
       - name: 🐳 Set up Buildx
         if: steps.cls.outputs.skip == 'false' && steps.noop.outputs.skip == 'false' && steps.df.outputs.skip == 'false'
         uses: docker/setup-buildx-action@v3
